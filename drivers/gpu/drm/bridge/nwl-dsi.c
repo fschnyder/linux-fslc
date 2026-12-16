@@ -160,6 +160,8 @@ struct nwl_dsi {
 	struct nwl_dsi_transfer *xfer;
 	struct list_head valid_modes;
 	bool use_dcss;
+
+	unsigned int endpoint;
 };
 
 static const struct regmap_config nwl_dsi_regmap_config = {
@@ -1037,7 +1039,7 @@ static int nwl_dsi_bridge_atomic_check(struct drm_bridge *bridge,
 	struct nwl_dsi *dsi = bridge_to_dsi(bridge);
 	struct drm_display_mode *adjusted = &crtc_state->adjusted_mode;
 
-	if (!dsi->use_dcss && !dsi->pdata->use_dcnano_or_epdc) {
+	if (dsi->endpoint == NWL_DSI_ENDPOINT_LCDIF && !dsi->pdata->use_dcnano_or_epdc) {
 		/* At least LCDIF + NWL needs active high sync */
 		adjusted->flags |= (DRM_MODE_FLAG_PHSYNC | DRM_MODE_FLAG_PVSYNC);
 		adjusted->flags &= ~(DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC);
@@ -1445,7 +1447,6 @@ static int nwl_dsi_parse_dt(struct nwl_dsi *dsi)
 static int nwl_dsi_select_input(struct nwl_dsi *dsi)
 {
 	struct device_node *remote;
-	u32 use_dcss_or_epdc = 1;
 	int ret;
 
 	/* If there is no mux, nothing to do here */
@@ -1456,7 +1457,7 @@ static int nwl_dsi_select_input(struct nwl_dsi *dsi)
 		remote = of_graph_get_remote_node(dsi->dev->of_node, 0,
 						  NWL_DSI_ENDPOINT_LCDIF);
 		if (remote) {
-			use_dcss_or_epdc = 0;
+			dsi->endpoint = NWL_DSI_ENDPOINT_LCDIF;
 		} else {
 			remote = of_graph_get_remote_node(dsi->dev->of_node, 0,
 							  NWL_DSI_ENDPOINT_DCSS);
@@ -1465,15 +1466,16 @@ static int nwl_dsi_select_input(struct nwl_dsi *dsi)
 					      "No valid input endpoint found\n");
 				return -EINVAL;
 			}
+			dsi->endpoint = NWL_DSI_ENDPOINT_DCSS;
 		}
 
 		DRM_DEV_INFO(dsi->dev, "Using %s as input source\n",
-			     (use_dcss_or_epdc) ? "DCSS" : "LCDIF");
+			     (dsi->endpoint == NWL_DSI_ENDPOINT_DCSS) ? "DCSS" : "LCDIF");
 	} else if (dsi->pdata->use_dcnano_or_epdc) {
 		remote = of_graph_get_remote_node(dsi->dev->of_node, 0,
 						  NWL_DSI_ENDPOINT_DCNANO);
 		if (remote) {
-			use_dcss_or_epdc = 0;
+			dsi->endpoint = NWL_DSI_ENDPOINT_DCNANO;
 		} else {
 			remote = of_graph_get_remote_node(dsi->dev->of_node, 0,
 							  NWL_DSI_ENDPOINT_EPDC);
@@ -1482,23 +1484,21 @@ static int nwl_dsi_select_input(struct nwl_dsi *dsi)
 					      "No valid input endpoint found\n");
 				return -EINVAL;
 			}
+			dsi->endpoint = NWL_DSI_ENDPOINT_EPDC;
 		}
 
 		DRM_DEV_INFO(dsi->dev, "Using %s as input source\n",
-			     (use_dcss_or_epdc) ? "EPDC" : "DCNANO");
+			     (dsi->endpoint == NWL_DSI_ENDPOINT_EPDC) ? "EPDC" : "DCNANO");
 	} else {
 		DRM_DEV_ERROR(dsi->dev, "No valid input endpoint found\n");
 		return -EINVAL;
 	}
 
-	ret = mux_control_try_select(dsi->mux, use_dcss_or_epdc);
+	ret = mux_control_try_select(dsi->mux, dsi->endpoint);
 	if (ret < 0)
 		DRM_DEV_ERROR(dsi->dev, "Failed to select input: %d\n", ret);
 
 	of_node_put(remote);
-
-	if (of_device_is_compatible(dsi->dev->of_node, "fsl,imx8mq-nwl-dsi"))
-		dsi->use_dcss = use_dcss_or_epdc;
 
 	return ret;
 }
